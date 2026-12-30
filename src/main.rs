@@ -195,6 +195,34 @@ enum JsonCommands {
     /// Get messages
     Messages,
 
+    /// People this school's account can write to (teachers, the class teacher, the school)
+    Recipients {
+        /// Parent user id of the school (as in `json schools`); defaults to the active one
+        #[arg(long)]
+        user_id: Option<i64>,
+    },
+
+    /// Reply to a message thread; the message is read from stdin
+    Reply {
+        /// Thread ID
+        thread_id: i64,
+    },
+
+    /// Start a message thread; the message is read from stdin
+    Send {
+        /// Recipient ids (from `json recipients`), comma-separated
+        #[arg(long, value_delimiter = ',', required = true)]
+        to: Vec<i64>,
+
+        /// Subject
+        #[arg(long)]
+        subject: String,
+
+        /// Parent user id of the recipients' school; defaults to the active one
+        #[arg(long)]
+        user_id: Option<i64>,
+    },
+
     /// Get a specific message thread (for debugging)
     Thread {
         /// Thread ID
@@ -599,6 +627,38 @@ async fn run_json_command(
                     "message_id": message_id,
                 }), false, None), format)?,
             }
+        }
+        JsonCommands::Recipients { user_id } => {
+            let context = user_id.zip(client.school_year());
+            let (recipients, served_by) = with_thread_context(&client, cache, context, || client.get_recipients()).await?;
+            output_json(&api::ApiResponse::new(serde_json::json!({
+                "user_id": served_by.map(|c| c.0),
+                "recipients": recipients,
+            }), false, None), format)?;
+        }
+        JsonCommands::Reply { thread_id } => {
+            let body = message_from_stdin()?;
+            let context = cache.get_messages()
+                .and_then(|(threads, _, _)| thread_context(&threads, thread_id));
+            let (sent, served_by) = with_thread_context(&client, cache, context, || client.reply_to_thread(thread_id, &body)).await?;
+            output_json(&api::ApiResponse::new(serde_json::json!({
+                "thread_id": thread_id,
+                "user_id": served_by.map(|c| c.0),
+                "response": sent,
+            }), false, None), format)?;
+        }
+        JsonCommands::Send { to, subject, user_id } => {
+            let body = message_from_stdin()?;
+            let subject = subject.trim();
+            if subject.is_empty() {
+                return Err(anyhow!("the subject is empty"));
+            }
+            let context = user_id.zip(client.school_year()).or_else(|| client.current_context());
+            let (sent, served_by) = with_thread_context(&client, cache, context, || client.create_thread(&to, subject, &body)).await?;
+            output_json(&api::ApiResponse::new(serde_json::json!({
+                "user_id": served_by.map(|c| c.0),
+                "response": sent,
+            }), false, None), format)?;
         }
         JsonCommands::FeedbacksRaw { student } => {
             let (students, _, _) = get_students(&client, cache, force_refresh || no_cache).await?;
@@ -1898,6 +1958,16 @@ fn date_key(date: &str) -> String {
     } else {
         date.to_string()
     }
+}
+
+fn message_from_stdin() -> Result<String> {
+    let mut body = String::new();
+    io::Read::read_to_string(&mut io::stdin(), &mut body)?;
+    let body = body.trim().to_string();
+    if body.is_empty() {
+        return Err(anyhow!("the message is empty"));
+    }
+    Ok(body)
 }
 
 fn select_students<'a>(students: &'a [Student], selector: Option<&str>) -> Vec<&'a Student> {

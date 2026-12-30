@@ -84,6 +84,14 @@ shkolo json event <event_id> [--user-id <parent user id of its school>]
 # Get messages
 shkolo json messages
 
+# People a school's parent account can write to (default: the active school)
+shkolo json recipients [--user-id <parent user id of the school>]
+
+# Reply to a thread (goes to everyone in it) or start one; the message is read from stdin.
+# Sending reaches real teachers and can't be undone: only on the owner's explicit yes.
+echo "Благодаря!" | shkolo json reply <thread_id>
+echo "Здравейте, ..." | shkolo json send --to <id>,<id> --subject "Тема" [--user-id <parent user id>]
+
 # Save a message's attachments (ids from `shkolo json thread <id>`: message id, files[].id),
 # under their real names, to ~/Downloads/Shkolo or --out; the thread's school is selected itself
 shkolo json download <thread_id> <message_id> [--file <file_id>] [--out <dir>]
